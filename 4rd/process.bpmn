@@ -1,0 +1,526 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  id="Definitions_PCPartsCheckout"
+                  targetNamespace="http://pcparts.kpi/bpmn"
+                  exporter="kpiyear2-labs"
+                  exporterVersion="1.0">
+  <bpmn:collaboration id="Collaboration_Checkout">
+    <bpmn:participant id="Pool_User" name="RegisteredUser" processRef="Process_User"/>
+    <bpmn:participant id="Pool_Platform" name="Система платформи" processRef="Process_Platform"/>
+    <bpmn:participant id="Pool_Gateway" name="PaymentGateway" processRef="Process_Gateway"/>
+    <bpmn:messageFlow id="MF_SubmitOrder" name="CheckoutRequest" sourceRef="Task_User_Submit" targetRef="Start_Platform_Order"/>
+    <bpmn:messageFlow id="MF_StockError" name="400 Bad Request" sourceRef="End_Platform_StockFail" targetRef="Catch_User_Error"/>
+    <bpmn:messageFlow id="MF_Created" name="201 Created" sourceRef="Task_CreateOrder" targetRef="Catch_User_Created"/>
+    <bpmn:messageFlow id="MF_PayReq" name="PaymentSessionRequest" sourceRef="Task_SendPayReq" targetRef="Start_Gateway_Session"/>
+    <bpmn:messageFlow id="MF_Card" name="CardConfirm" sourceRef="Task_User_Pay" targetRef="Task_Gateway_Charge"/>
+    <bpmn:messageFlow id="MF_Callback" name="PaymentCallback" sourceRef="Task_Gateway_Callback" targetRef="Catch_Callback"/>
+    <bpmn:messageFlow id="MF_Notify" name="StatusNotification" sourceRef="Task_Notify" targetRef="Catch_User_Notify"/>
+    <bpmn:messageFlow id="MF_PayFail" name="PaymentFailed" sourceRef="End_Platform_PayFail" targetRef="Catch_User_Error"/>
+  </bpmn:collaboration>
+
+  <bpmn:process id="Process_User" name="Дії користувача" isExecutable="false">
+    <bpmn:startEvent id="Start_User" name="Початок">
+      <bpmn:outgoing>F_U1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="Task_User_Submit" name="Надіслати оформлення">
+      <bpmn:incoming>F_U1</bpmn:incoming>
+      <bpmn:outgoing>F_U1b</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:eventBasedGateway id="Evt_User_WaitCheckout" name="Відповідь системи">
+      <bpmn:incoming>F_U1b</bpmn:incoming>
+      <bpmn:outgoing>F_U_Created</bpmn:outgoing>
+      <bpmn:outgoing>F_U_Err</bpmn:outgoing>
+    </bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="Catch_User_Created" name="201 Created">
+      <bpmn:incoming>F_U_Created</bpmn:incoming>
+      <bpmn:outgoing>F_U2</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Msg_User_Created"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="Catch_User_Error" name="Помилка оформлення / оплати">
+      <bpmn:incoming>F_U_Err</bpmn:incoming>
+      <bpmn:outgoing>F_U_ErrEnd</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Msg_User_Error"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:sendTask id="Task_User_Pay" name="Підтвердити оплату в шлюзі">
+      <bpmn:incoming>F_U2</bpmn:incoming>
+      <bpmn:outgoing>F_U3</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:intermediateCatchEvent id="Catch_User_Notify" name="Отримати статус / ТТН">
+      <bpmn:incoming>F_U3</bpmn:incoming>
+      <bpmn:outgoing>F_U4</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Msg_User_Notify"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="End_User_Ok" name="Успіх">
+      <bpmn:incoming>F_U4</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="End_User_Error" name="Помилка">
+      <bpmn:incoming>F_U_ErrEnd</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_U1" sourceRef="Start_User" targetRef="Task_User_Submit"/>
+    <bpmn:sequenceFlow id="F_U1b" sourceRef="Task_User_Submit" targetRef="Evt_User_WaitCheckout"/>
+    <bpmn:sequenceFlow id="F_U_Created" sourceRef="Evt_User_WaitCheckout" targetRef="Catch_User_Created"/>
+    <bpmn:sequenceFlow id="F_U_Err" sourceRef="Evt_User_WaitCheckout" targetRef="Catch_User_Error"/>
+    <bpmn:sequenceFlow id="F_U2" sourceRef="Catch_User_Created" targetRef="Task_User_Pay"/>
+    <bpmn:sequenceFlow id="F_U3" sourceRef="Task_User_Pay" targetRef="Catch_User_Notify"/>
+    <bpmn:sequenceFlow id="F_U4" sourceRef="Catch_User_Notify" targetRef="End_User_Ok"/>
+    <bpmn:sequenceFlow id="F_U_ErrEnd" sourceRef="Catch_User_Error" targetRef="End_User_Error"/>
+  </bpmn:process>
+
+  <bpmn:process id="Process_Platform" name="Оформлення та оплата" isExecutable="false">
+    <bpmn:startEvent id="Start_Platform_Order" name="Запит замовлення">
+      <bpmn:outgoing>F_P1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Msg_Start_Order"/>
+    </bpmn:startEvent>
+    <bpmn:task id="Task_CheckStock" name="Перевірити stockQuantity">
+      <bpmn:incoming>F_P1</bpmn:incoming>
+      <bpmn:outgoing>F_P2</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Xor_Stock" name="Достатньо товару?">
+      <bpmn:incoming>F_P2</bpmn:incoming>
+      <bpmn:outgoing>F_P_StockYes</bpmn:outgoing>
+      <bpmn:outgoing>F_P_StockNo</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Platform_StockFail" name="400 Нестача">
+      <bpmn:incoming>F_P_StockNo</bpmn:incoming>
+      <bpmn:messageEventDefinition id="Msg_StockFail"/>
+    </bpmn:endEvent>
+    <bpmn:task id="Task_Reserve" name="Резерв складу">
+      <bpmn:incoming>F_P_StockYes</bpmn:incoming>
+      <bpmn:outgoing>F_P3</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Xor_TradeIn" name="tradeInId APPROVED?">
+      <bpmn:incoming>F_P3</bpmn:incoming>
+      <bpmn:outgoing>F_P_TiYes</bpmn:outgoing>
+      <bpmn:outgoing>F_P_TiNo</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Task_ApplyTI" name="Застосувати кредит APPLIED">
+      <bpmn:incoming>F_P_TiYes</bpmn:incoming>
+      <bpmn:outgoing>F_P4a</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Task_ZeroCredit" name="Кредит = 0">
+      <bpmn:incoming>F_P_TiNo</bpmn:incoming>
+      <bpmn:outgoing>F_P4b</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Task_CreateOrder" name="Зберегти Order PENDING, зріз ціни">
+      <bpmn:incoming>F_P4a</bpmn:incoming>
+      <bpmn:incoming>F_P4b</bpmn:incoming>
+      <bpmn:outgoing>F_P5</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:sendTask id="Task_SendPayReq" name="PaymentSessionRequest">
+      <bpmn:incoming>F_P5</bpmn:incoming>
+      <bpmn:outgoing>F_P6</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:eventBasedGateway id="Evt_WaitPay" name="Callback або тайм-аут">
+      <bpmn:incoming>F_P6</bpmn:incoming>
+      <bpmn:outgoing>F_P_Cb</bpmn:outgoing>
+      <bpmn:outgoing>F_P_Timer</bpmn:outgoing>
+    </bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="Catch_Callback" name="PaymentCallback">
+      <bpmn:incoming>F_P_Cb</bpmn:incoming>
+      <bpmn:outgoing>F_P7</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Msg_Callback"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="Catch_Timer" name="Тайм-аут">
+      <bpmn:incoming>F_P_Timer</bpmn:incoming>
+      <bpmn:outgoing>F_P_ToFail</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="Timer_PayWait">
+        <bpmn:timeDuration>PT15M</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:exclusiveGateway id="Xor_Pay" name="Оплата SUCCESS?">
+      <bpmn:incoming>F_P7</bpmn:incoming>
+      <bpmn:outgoing>F_P_PayYes</bpmn:outgoing>
+      <bpmn:outgoing>F_P_PayNo</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Task_RecordFail" name="Зафіксувати помилку, PENDING">
+      <bpmn:incoming>F_P_PayNo</bpmn:incoming>
+      <bpmn:incoming>F_P_ToFail</bpmn:incoming>
+      <bpmn:outgoing>F_P8</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="End_Platform_PayFail" name="Оплата не пройшла">
+      <bpmn:incoming>F_P8</bpmn:incoming>
+      <bpmn:messageEventDefinition id="Msg_PayFail"/>
+    </bpmn:endEvent>
+    <bpmn:task id="Task_Confirm" name="Статус CONFIRMED">
+      <bpmn:incoming>F_P_PayYes</bpmn:incoming>
+      <bpmn:outgoing>F_P9</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="And_Fork" name="Паралельно">
+      <bpmn:incoming>F_P9</bpmn:incoming>
+      <bpmn:outgoing>F_P_N</bpmn:outgoing>
+      <bpmn:outgoing>F_P_T</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:sendTask id="Task_Notify" name="StatusNotification">
+      <bpmn:incoming>F_P_N</bpmn:incoming>
+      <bpmn:outgoing>F_P10a</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:task id="Task_Waybill" name="Створити ТТН">
+      <bpmn:incoming>F_P_T</bpmn:incoming>
+      <bpmn:outgoing>F_P10b</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="And_Join">
+      <bpmn:incoming>F_P10a</bpmn:incoming>
+      <bpmn:incoming>F_P10b</bpmn:incoming>
+      <bpmn:outgoing>F_P11</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:endEvent id="End_Platform_Ok" name="Замовлення підтверджено">
+      <bpmn:incoming>F_P11</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_P1" sourceRef="Start_Platform_Order" targetRef="Task_CheckStock"/>
+    <bpmn:sequenceFlow id="F_P2" sourceRef="Task_CheckStock" targetRef="Xor_Stock"/>
+    <bpmn:sequenceFlow id="F_P_StockYes" name="так" sourceRef="Xor_Stock" targetRef="Task_Reserve"/>
+    <bpmn:sequenceFlow id="F_P_StockNo" name="ні" sourceRef="Xor_Stock" targetRef="End_Platform_StockFail"/>
+    <bpmn:sequenceFlow id="F_P3" sourceRef="Task_Reserve" targetRef="Xor_TradeIn"/>
+    <bpmn:sequenceFlow id="F_P_TiYes" name="так" sourceRef="Xor_TradeIn" targetRef="Task_ApplyTI"/>
+    <bpmn:sequenceFlow id="F_P_TiNo" name="ні" sourceRef="Xor_TradeIn" targetRef="Task_ZeroCredit"/>
+    <bpmn:sequenceFlow id="F_P4a" sourceRef="Task_ApplyTI" targetRef="Task_CreateOrder"/>
+    <bpmn:sequenceFlow id="F_P4b" sourceRef="Task_ZeroCredit" targetRef="Task_CreateOrder"/>
+    <bpmn:sequenceFlow id="F_P5" sourceRef="Task_CreateOrder" targetRef="Task_SendPayReq"/>
+    <bpmn:sequenceFlow id="F_P6" sourceRef="Task_SendPayReq" targetRef="Evt_WaitPay"/>
+    <bpmn:sequenceFlow id="F_P_Cb" sourceRef="Evt_WaitPay" targetRef="Catch_Callback"/>
+    <bpmn:sequenceFlow id="F_P_Timer" sourceRef="Evt_WaitPay" targetRef="Catch_Timer"/>
+    <bpmn:sequenceFlow id="F_P7" sourceRef="Catch_Callback" targetRef="Xor_Pay"/>
+    <bpmn:sequenceFlow id="F_P_PayYes" name="SUCCESS" sourceRef="Xor_Pay" targetRef="Task_Confirm"/>
+    <bpmn:sequenceFlow id="F_P_PayNo" name="FAIL" sourceRef="Xor_Pay" targetRef="Task_RecordFail"/>
+    <bpmn:sequenceFlow id="F_P_ToFail" sourceRef="Catch_Timer" targetRef="Task_RecordFail"/>
+    <bpmn:sequenceFlow id="F_P8" sourceRef="Task_RecordFail" targetRef="End_Platform_PayFail"/>
+    <bpmn:sequenceFlow id="F_P9" sourceRef="Task_Confirm" targetRef="And_Fork"/>
+    <bpmn:sequenceFlow id="F_P_N" sourceRef="And_Fork" targetRef="Task_Notify"/>
+    <bpmn:sequenceFlow id="F_P_T" sourceRef="And_Fork" targetRef="Task_Waybill"/>
+    <bpmn:sequenceFlow id="F_P10a" sourceRef="Task_Notify" targetRef="And_Join"/>
+    <bpmn:sequenceFlow id="F_P10b" sourceRef="Task_Waybill" targetRef="And_Join"/>
+    <bpmn:sequenceFlow id="F_P11" sourceRef="And_Join" targetRef="End_Platform_Ok"/>
+  </bpmn:process>
+
+  <bpmn:process id="Process_Gateway" name="Платіжний шлюз" isExecutable="false">
+    <bpmn:startEvent id="Start_Gateway_Session" name="Сесія">
+      <bpmn:outgoing>F_G1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="Msg_Start_Session"/>
+    </bpmn:startEvent>
+    <bpmn:task id="Task_Gateway_Charge" name="Списати / відхилити">
+      <bpmn:incoming>F_G1</bpmn:incoming>
+      <bpmn:outgoing>F_G2</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:sendTask id="Task_Gateway_Callback" name="Надіслати PaymentCallback">
+      <bpmn:incoming>F_G2</bpmn:incoming>
+      <bpmn:outgoing>F_G3</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="End_Gateway" name="Кінець">
+      <bpmn:incoming>F_G3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_G1" sourceRef="Start_Gateway_Session" targetRef="Task_Gateway_Charge"/>
+    <bpmn:sequenceFlow id="F_G2" sourceRef="Task_Gateway_Charge" targetRef="Task_Gateway_Callback"/>
+    <bpmn:sequenceFlow id="F_G3" sourceRef="Task_Gateway_Callback" targetRef="End_Gateway"/>
+  </bpmn:process>
+
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Checkout">
+    <bpmndi:BPMNPlane id="BPMNPlane_Checkout" bpmnElement="Collaboration_Checkout">
+      <bpmndi:BPMNShape id="Shape_Pool_User" bpmnElement="Pool_User" isHorizontal="true">
+        <dc:Bounds x="160" y="80" width="1320" height="140"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_Platform" bpmnElement="Pool_Platform" isHorizontal="true">
+        <dc:Bounds x="160" y="250" width="1320" height="420"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_Gateway" bpmnElement="Pool_Gateway" isHorizontal="true">
+        <dc:Bounds x="160" y="700" width="1320" height="140"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Shape_Start_User" bpmnElement="Start_User">
+        <dc:Bounds x="212" y="132" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_User_Submit" bpmnElement="Task_User_Submit">
+        <dc:Bounds x="280" y="110" width="120" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Evt_User_WaitCheckout" bpmnElement="Evt_User_WaitCheckout">
+        <dc:Bounds x="440" y="125" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Catch_User_Created" bpmnElement="Catch_User_Created">
+        <dc:Bounds x="540" y="132" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Catch_User_Error" bpmnElement="Catch_User_Error">
+        <dc:Bounds x="447" y="80" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_User_Pay" bpmnElement="Task_User_Pay">
+        <dc:Bounds x="720" y="110" width="140" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Catch_User_Notify" bpmnElement="Catch_User_Notify">
+        <dc:Bounds x="1060" y="132" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_User_Ok" bpmnElement="End_User_Ok">
+        <dc:Bounds x="1160" y="132" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_User_Error" bpmnElement="End_User_Error">
+        <dc:Bounds x="480" y="132" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Shape_Start_Platform_Order" bpmnElement="Start_Platform_Order">
+        <dc:Bounds x="212" y="332" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_CheckStock" bpmnElement="Task_CheckStock">
+        <dc:Bounds x="270" y="310" width="120" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Xor_Stock" bpmnElement="Xor_Stock" isMarkerVisible="true">
+        <dc:Bounds x="430" y="325" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Platform_StockFail" bpmnElement="End_Platform_StockFail">
+        <dc:Bounds x="442" y="430" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Reserve" bpmnElement="Task_Reserve">
+        <dc:Bounds x="520" y="310" width="110" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Xor_TradeIn" bpmnElement="Xor_TradeIn" isMarkerVisible="true">
+        <dc:Bounds x="660" y="325" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_ApplyTI" bpmnElement="Task_ApplyTI">
+        <dc:Bounds x="740" y="280" width="130" height="70"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_ZeroCredit" bpmnElement="Task_ZeroCredit">
+        <dc:Bounds x="740" y="370" width="130" height="70"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_CreateOrder" bpmnElement="Task_CreateOrder">
+        <dc:Bounds x="910" y="310" width="150" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_SendPayReq" bpmnElement="Task_SendPayReq">
+        <dc:Bounds x="1090" y="310" width="140" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Evt_WaitPay" bpmnElement="Evt_WaitPay">
+        <dc:Bounds x="1270" y="325" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Catch_Callback" bpmnElement="Catch_Callback">
+        <dc:Bounds x="1277" y="500" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Catch_Timer" bpmnElement="Catch_Timer">
+        <dc:Bounds x="1180" y="500" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Xor_Pay" bpmnElement="Xor_Pay" isMarkerVisible="true">
+        <dc:Bounds x="1070" y="493" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_RecordFail" bpmnElement="Task_RecordFail">
+        <dc:Bounds x="880" y="478" width="140" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Platform_PayFail" bpmnElement="End_Platform_PayFail">
+        <dc:Bounds x="790" y="500" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Confirm" bpmnElement="Task_Confirm">
+        <dc:Bounds x="1040" y="580" width="120" height="70"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_And_Fork" bpmnElement="And_Fork">
+        <dc:Bounds x="920" y="590" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Notify" bpmnElement="Task_Notify">
+        <dc:Bounds x="740" y="540" width="130" height="60"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Waybill" bpmnElement="Task_Waybill">
+        <dc:Bounds x="740" y="620" width="130" height="60"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_And_Join" bpmnElement="And_Join">
+        <dc:Bounds x="620" y="590" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Platform_Ok" bpmnElement="End_Platform_Ok">
+        <dc:Bounds x="520" y="598" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Shape_Start_Gateway_Session" bpmnElement="Start_Gateway_Session">
+        <dc:Bounds x="1097" y="742" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Gateway_Charge" bpmnElement="Task_Gateway_Charge">
+        <dc:Bounds x="1170" y="720" width="140" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Gateway_Callback" bpmnElement="Task_Gateway_Callback">
+        <dc:Bounds x="1340" y="720" width="110" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Gateway" bpmnElement="End_Gateway">
+        <dc:Bounds x="1478" y="742" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Edge_F_U1" bpmnElement="F_U1">
+        <di:waypoint x="248" y="150"/>
+        <di:waypoint x="280" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U1b" bpmnElement="F_U1b">
+        <di:waypoint x="400" y="150"/>
+        <di:waypoint x="440" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U_Created" bpmnElement="F_U_Created">
+        <di:waypoint x="490" y="150"/>
+        <di:waypoint x="540" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U_Err" bpmnElement="F_U_Err">
+        <di:waypoint x="465" y="125"/>
+        <di:waypoint x="465" y="116"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U_ErrEnd" bpmnElement="F_U_ErrEnd">
+        <di:waypoint x="483" y="98"/>
+        <di:waypoint x="498" y="98"/>
+        <di:waypoint x="498" y="132"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U2" bpmnElement="F_U2">
+        <di:waypoint x="576" y="150"/>
+        <di:waypoint x="720" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U3" bpmnElement="F_U3">
+        <di:waypoint x="860" y="150"/>
+        <di:waypoint x="1060" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U4" bpmnElement="F_U4">
+        <di:waypoint x="1096" y="150"/>
+        <di:waypoint x="1160" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_U_Err" bpmnElement="F_U_Err">
+        <di:waypoint x="340" y="110"/>
+        <di:waypoint x="340" y="90"/>
+        <di:waypoint x="498" y="90"/>
+        <di:waypoint x="498" y="132"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1" bpmnElement="F_P1">
+        <di:waypoint x="248" y="350"/>
+        <di:waypoint x="270" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2" bpmnElement="F_P2">
+        <di:waypoint x="390" y="350"/>
+        <di:waypoint x="430" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_StockYes" bpmnElement="F_P_StockYes">
+        <di:waypoint x="480" y="350"/>
+        <di:waypoint x="520" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_StockNo" bpmnElement="F_P_StockNo">
+        <di:waypoint x="455" y="375"/>
+        <di:waypoint x="455" y="430"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3" bpmnElement="F_P3">
+        <di:waypoint x="630" y="350"/>
+        <di:waypoint x="660" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_TiYes" bpmnElement="F_P_TiYes">
+        <di:waypoint x="685" y="325"/>
+        <di:waypoint x="685" y="315"/>
+        <di:waypoint x="740" y="315"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_TiNo" bpmnElement="F_P_TiNo">
+        <di:waypoint x="685" y="375"/>
+        <di:waypoint x="685" y="405"/>
+        <di:waypoint x="740" y="405"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4a" bpmnElement="F_P4a">
+        <di:waypoint x="870" y="315"/>
+        <di:waypoint x="890" y="315"/>
+        <di:waypoint x="890" y="350"/>
+        <di:waypoint x="910" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4b" bpmnElement="F_P4b">
+        <di:waypoint x="870" y="405"/>
+        <di:waypoint x="890" y="405"/>
+        <di:waypoint x="890" y="350"/>
+        <di:waypoint x="910" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5" bpmnElement="F_P5">
+        <di:waypoint x="1060" y="350"/>
+        <di:waypoint x="1090" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P6" bpmnElement="F_P6">
+        <di:waypoint x="1230" y="350"/>
+        <di:waypoint x="1270" y="350"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_Cb" bpmnElement="F_P_Cb">
+        <di:waypoint x="1295" y="375"/>
+        <di:waypoint x="1295" y="500"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_Timer" bpmnElement="F_P_Timer">
+        <di:waypoint x="1270" y="350"/>
+        <di:waypoint x="1198" y="350"/>
+        <di:waypoint x="1198" y="500"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P7" bpmnElement="F_P7">
+        <di:waypoint x="1277" y="518"/>
+        <di:waypoint x="1120" y="518"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_PayYes" bpmnElement="F_P_PayYes">
+        <di:waypoint x="1095" y="543"/>
+        <di:waypoint x="1095" y="580"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_PayNo" bpmnElement="F_P_PayNo">
+        <di:waypoint x="1070" y="518"/>
+        <di:waypoint x="1020" y="518"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_ToFail" bpmnElement="F_P_ToFail">
+        <di:waypoint x="1180" y="518"/>
+        <di:waypoint x="1020" y="518"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P8" bpmnElement="F_P8">
+        <di:waypoint x="880" y="518"/>
+        <di:waypoint x="826" y="518"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P9" bpmnElement="F_P9">
+        <di:waypoint x="1040" y="615"/>
+        <di:waypoint x="970" y="615"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_N" bpmnElement="F_P_N">
+        <di:waypoint x="945" y="590"/>
+        <di:waypoint x="945" y="570"/>
+        <di:waypoint x="870" y="570"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P_T" bpmnElement="F_P_T">
+        <di:waypoint x="945" y="640"/>
+        <di:waypoint x="945" y="650"/>
+        <di:waypoint x="870" y="650"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P10a" bpmnElement="F_P10a">
+        <di:waypoint x="740" y="570"/>
+        <di:waypoint x="645" y="570"/>
+        <di:waypoint x="645" y="590"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P10b" bpmnElement="F_P10b">
+        <di:waypoint x="740" y="650"/>
+        <di:waypoint x="645" y="650"/>
+        <di:waypoint x="645" y="640"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P11" bpmnElement="F_P11">
+        <di:waypoint x="620" y="615"/>
+        <di:waypoint x="556" y="615"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_G1" bpmnElement="F_G1">
+        <di:waypoint x="1133" y="760"/>
+        <di:waypoint x="1170" y="760"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_G2" bpmnElement="F_G2">
+        <di:waypoint x="1310" y="760"/>
+        <di:waypoint x="1340" y="760"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_G3" bpmnElement="F_G3">
+        <di:waypoint x="1450" y="760"/>
+        <di:waypoint x="1478" y="760"/>
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Edge_MF_SubmitOrder" bpmnElement="MF_SubmitOrder">
+        <di:waypoint x="340" y="190"/>
+        <di:waypoint x="230" y="190"/>
+        <di:waypoint x="230" y="332"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_PayReq" bpmnElement="MF_PayReq">
+        <di:waypoint x="1160" y="390"/>
+        <di:waypoint x="1160" y="742"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Card" bpmnElement="MF_Card">
+        <di:waypoint x="790" y="190"/>
+        <di:waypoint x="790" y="680"/>
+        <di:waypoint x="1240" y="680"/>
+        <di:waypoint x="1240" y="720"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Callback" bpmnElement="MF_Callback">
+        <di:waypoint x="1395" y="720"/>
+        <di:waypoint x="1395" y="518"/>
+        <di:waypoint x="1313" y="518"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Notify" bpmnElement="MF_Notify">
+        <di:waypoint x="805" y="540"/>
+        <di:waypoint x="805" y="220"/>
+        <di:waypoint x="1078" y="220"/>
+        <di:waypoint x="1078" y="168"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

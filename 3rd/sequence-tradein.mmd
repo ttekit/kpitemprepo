@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    actor User as RegisteredUser
+    actor Manager as StoreManager
+    participant TC as TradeInController
+    participant DB as Database
+    participant NS as NotificationService
+
+    User->>TC: POST /trade-in
+    activate TC
+    TC->>DB: insertTradeInRequest(INSPECTING)
+    DB-->>TC: tradeInId
+    TC-->>User: 201 Created
+    deactivate TC
+    Manager->>TC: PATCH /trade-in/{id}/review
+    activate TC
+    TC->>DB: updateTradeIn(APPROVED, approvedCredit)
+    DB-->>TC: updated
+    TC--)NS: StatusNotification
+    NS-->>TC: accepted
+    TC-->>Manager: 200 OK
+    deactivate TC

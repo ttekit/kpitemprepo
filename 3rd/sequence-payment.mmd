@@ -1,0 +1,30 @@
+sequenceDiagram
+    autonumber
+    actor User as RegisteredUser
+    participant OC as OrderController
+    participant PG as PaymentGateway
+    participant DB as Database
+
+    User->>OC: POST /orders/{orderId}/pay
+    activate OC
+    OC->>DB: getOrder(orderId)
+    DB-->>OC: order(status, amountDue)
+    alt Статус не PENDING
+        OC-->>User: 409 Conflict "Замовлення не очікує оплати"
+    else Статус PENDING
+        OC->>PG: PaymentSessionRequest(orderId, amountDue)
+        PG-->>OC: paymentSessionUrl
+        OC-->>User: 302 Redirect
+        User->>PG: enterCardAndConfirm
+        PG->>OC: PaymentCallback(status)
+        alt SUCCESS
+            OC->>DB: updateOrderStatus(CONFIRMED)
+            OC-->>PG: 200 OK
+            PG-->>User: success page
+        else FAILED
+            OC->>DB: recordPaymentFailure
+            OC-->>PG: 200 OK
+            PG-->>User: failure page
+        end
+    end
+    deactivate OC

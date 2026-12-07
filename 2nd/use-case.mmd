@@ -1,0 +1,48 @@
+flowchart LR
+    User["Користувач"]
+    RegisteredUser["Registered User"]
+    StoreManager["Store Manager / Admin"]
+
+    PaymentGateway{{"Payment Gateway"}}
+    NotificationService{{"Notification Service"}}
+    DeliveryService{{"Delivery Service"}}
+
+    User --> RegisteredUser
+    User --> StoreManager
+
+    subgraph Platform["Онлайн-платформа комплектуючих (Trade-In)"]
+        UC_Catalog["UC_Catalog: Переглядати каталог"]
+        UC_Builds["UC_Builds: Керувати збірками"]
+        UC_Checkout["UC_Checkout: Оформити замовлення"]
+        UC_CheckStock["UC_CheckStock: Перевірити залишки"]
+        UC_ApplyTradeIn["UC_ApplyTradeIn: Застосувати кредит Trade-In"]
+        UC_Payment["UC_Payment: Оплатити замовлення"]
+        UC_Notify["UC_Notify: Надіслати сповіщення"]
+        UC_TradeIn["UC_TradeIn: Подати / оцінити Trade-In"]
+        UC_ManageCatalog["UC_ManageCatalog: Вести каталог"]
+        UC_ManageStock["UC_ManageStock: Керувати складом"]
+        UC_UpdateStatus["UC_UpdateStatus: Оновлювати статуси"]
+        UC_Delivery["UC_Delivery: Сформувати ТТН"]
+    end
+
+    RegisteredUser --> UC_Catalog
+    RegisteredUser --> UC_Builds
+    RegisteredUser --> UC_Checkout
+    RegisteredUser --> UC_Payment
+    RegisteredUser --> UC_TradeIn
+
+    UC_Checkout -.->|include| UC_CheckStock
+    UC_Checkout -.->|extend| UC_ApplyTradeIn
+    UC_Payment -.->|include| UC_Checkout
+    UC_Payment -.->|include| UC_Notify
+    UC_TradeIn -.->|include| UC_Notify
+    UC_Payment -.->|extend| UC_Delivery
+
+    UC_Payment --> PaymentGateway
+    UC_Notify --> NotificationService
+    UC_Delivery --> DeliveryService
+
+    StoreManager --> UC_ManageCatalog
+    StoreManager --> UC_ManageStock
+    StoreManager --> UC_UpdateStatus
+    StoreManager --> UC_TradeIn

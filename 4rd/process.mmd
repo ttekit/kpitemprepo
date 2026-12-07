@@ -1,0 +1,57 @@
+flowchart TB
+    subgraph UserPool["Пул: RegisteredUser"]
+        U_Start((Початок))
+        U_Submit[Надіслати оформлення]
+        U_Pay[Підтвердити оплату]
+        U_GetNotify[Отримати статус / ТТН]
+        U_EndOk((Кінець: успіх))
+        U_EndErr((Кінець: помилка))
+    end
+
+    subgraph Platform["Пул: Система платформи"]
+        P_Recv[Прийняти запит]
+        P_Stock{stockQuantity достатньо?}
+        P_Reserve[Резерв складу]
+        P_TI{tradeInId APPROVED?}
+        P_Apply[APPLIED]
+        P_Zero[Кредит = 0]
+        P_Create[Order PENDING]
+        P_Wait{{Callback або тайм-аут}}
+        P_Fail[Помилка оплати]
+        P_Conf[CONFIRMED]
+        P_ParSplit((+))
+        P_Notify[StatusNotification]
+        P_TTN[ТТН]
+        P_ParJoin((+))
+        P_EndOk((Кінець))
+        P_EndStock((400 нестача))
+        P_EndPay((оплата не пройшла))
+    end
+
+    subgraph Gateway["Пул: PaymentGateway"]
+        G_Session[Платіжна сесія]
+        G_Charge[Списати / відхилити]
+        G_Cb[PaymentCallback]
+    end
+
+    U_Start --> U_Submit
+    U_Submit -.-> P_Recv
+    P_Recv --> P_Stock
+    P_Stock -->|ні| P_EndStock
+    P_EndStock -.-> U_EndErr
+    P_Stock -->|так| P_Reserve --> P_TI
+    P_TI -->|так| P_Apply --> P_Create
+    P_TI -->|ні| P_Zero --> P_Create
+    P_Create -.-> U_Pay
+    P_Create -.-> G_Session
+    G_Session --> G_Charge
+    U_Pay -.-> G_Charge
+    G_Charge --> G_Cb
+    G_Cb -.-> P_Wait
+    P_Wait -->|FAIL / timeout| P_Fail --> P_EndPay
+    P_EndPay -.-> U_EndErr
+    P_Wait -->|SUCCESS| P_Conf --> P_ParSplit
+    P_ParSplit --> P_Notify --> P_ParJoin
+    P_ParSplit --> P_TTN --> P_ParJoin
+    P_ParJoin --> P_EndOk
+    P_Notify -.-> U_GetNotify --> U_EndOk
